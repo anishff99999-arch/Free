@@ -135,6 +135,9 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
                         container.voiceInputManager.resetState()
                         sendMessage(inputState.text, contextForImage = null, speakReply = true)
                     }
+                    is VoiceInputState.AutoFallbackToSystemMic -> {
+                        OrbStateHolder.setOrbState(OrbState.LISTENING, "Listening…")
+                    }
                     is VoiceInputState.Error -> {
                         OrbStateHolder.setOrbState(OrbState.ERROR, inputState.message)
                         delay(1600)

@@ -125,7 +125,7 @@ data class AppSettings(
     val speechSpeed: Float = 1.0f,
     val speechPitch: Float = 1.0f,
     val preferredVoiceName: String = "",
-    val autoSpeakReplies: Boolean = false,
+    val autoSpeakReplies: Boolean = true,
     val floatingOrbEnabled: Boolean = false,
     val showOrbOnMinimize: Boolean = false,
     val orbSize: OrbSize = OrbSize.MEDIUM,

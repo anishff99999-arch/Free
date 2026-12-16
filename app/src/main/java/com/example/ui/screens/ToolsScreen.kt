@@ -116,25 +116,41 @@ fun ToolsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AssistChip(
-                    onClick = { phoneControlManager.launchWhatsApp() },
+                    onClick = {
+                        if (!phoneControlManager.launchWhatsApp()) {
+                            onShowMessage("WhatsApp could not be opened.")
+                        }
+                    },
                     label = { Text("WhatsApp") },
                     leadingIcon = { Icon(Icons.Filled.Sms, null, Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("shortcut_whatsapp")
                 )
                 AssistChip(
-                    onClick = { phoneControlManager.launchInstagram() },
+                    onClick = {
+                        if (!phoneControlManager.launchInstagram()) {
+                            onShowMessage("Instagram could not be opened.")
+                        }
+                    },
                     label = { Text("Instagram") },
                     leadingIcon = { Icon(Icons.Filled.Apps, null, Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("shortcut_instagram")
                 )
                 AssistChip(
-                    onClick = { phoneControlManager.launchYouTube() },
+                    onClick = {
+                        if (!phoneControlManager.launchYouTube()) {
+                            onShowMessage("YouTube could not be opened.")
+                        }
+                    },
                     label = { Text("YouTube") },
                     leadingIcon = { Icon(Icons.Filled.PlayCircle, null, Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("shortcut_youtube")
                 )
                 AssistChip(
-                    onClick = { phoneControlManager.openGamesCategory() },
+                    onClick = {
+                        if (!phoneControlManager.openGamesCategory()) {
+                            onShowMessage("No games launcher found on this device.")
+                        }
+                    },
                     label = { Text("Games") },
                     leadingIcon = { Icon(Icons.Filled.SportsEsports, null, Modifier.size(16.dp)) }
                 )

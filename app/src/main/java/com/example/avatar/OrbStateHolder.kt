@@ -18,6 +18,9 @@ object OrbStateHolder {
     private val _isServiceRunning = MutableStateFlow(false)
     val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
 
+    private val _isAppInForeground = MutableStateFlow(true)
+    val isAppInForeground: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
+
     fun setOrbState(state: OrbState, subtitle: String? = null) {
         _orbState.value = state
         if (subtitle != null) {
@@ -31,5 +34,9 @@ object OrbStateHolder {
 
     fun setServiceRunning(running: Boolean) {
         _isServiceRunning.value = running
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        _isAppInForeground.value = inForeground
     }
 }

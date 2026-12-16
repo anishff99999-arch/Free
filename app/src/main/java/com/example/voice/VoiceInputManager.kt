@@ -2,6 +2,7 @@ package com.example.voice
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -16,6 +17,7 @@ sealed interface VoiceInputState {
     data object Listening : VoiceInputState
     data class Partial(val text: String) : VoiceInputState
     data class Result(val text: String) : VoiceInputState
+    data class AutoFallbackToSystemMic(val reason: String) : VoiceInputState
     data class Error(
         val message: String,
         val suggestSystemMic: Boolean = true
@@ -26,6 +28,8 @@ class VoiceInputManager(private val context: Context) {
     private val appContext = context.applicationContext
     private var speechRecognizer: SpeechRecognizer? = null
     private var lastPartialText: String = ""
+    private var speechStarted: Boolean = false
+    private var inlineSpeechBlockedByDevice: Boolean = false
 
     private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
@@ -58,25 +62,29 @@ class VoiceInputManager(private val context: Context) {
     }
 
     fun startListening(languageMode: LanguageMode) {
-        if (!isAvailable()) {
-            _state.value = VoiceInputState.Error(
-                message = "Inline speech service unavailable. Tap System Mic below.",
-                suggestSystemMic = true
-            )
+        if (inlineSpeechBlockedByDevice || !isAvailable()) {
+            _state.value = VoiceInputState.AutoFallbackToSystemMic("Opening System Mic")
             return
         }
         destroyRecognizerOnly()
         lastPartialText = ""
+        speechStarted = false
 
         val recognizer = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+            ) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(appContext)
+            }
+        }.getOrNull() ?: runCatching {
             SpeechRecognizer.createSpeechRecognizer(appContext)
         }.getOrNull()
 
         if (recognizer == null) {
-            _state.value = VoiceInputState.Error(
-                message = "Could not start inline mic. Tap System Mic below.",
-                suggestSystemMic = true
-            )
+            inlineSpeechBlockedByDevice = true
+            _state.value = VoiceInputState.AutoFallbackToSystemMic("Opening System Mic")
             return
         }
 
@@ -87,7 +95,9 @@ class VoiceInputManager(private val context: Context) {
                 _state.value = VoiceInputState.Listening
             }
 
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() {
+                speechStarted = true
+            }
 
             override fun onRmsChanged(rmsdB: Float) {
                 val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
@@ -102,13 +112,27 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onError(error: Int) {
                 _rmsLevel.value = 0f
-                // If partial speech was already captured before silence/timeout, deliver it!
                 if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
                     lastPartialText.isNotBlank()
                 ) {
                     val captured = lastPartialText
                     lastPartialText = ""
                     _state.value = VoiceInputState.Result(captured)
+                    return
+                }
+
+                // Error 11 = ERROR_SERVER_DISCONNECTED, 5 = ERROR_CLIENT, 12/13 = language unavailable.
+                // Auto-switch immediately to Android's reliable Google Voice dialog so voice works seamlessly.
+                if (error == 11 ||
+                    error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == 12 ||
+                    error == 13 ||
+                    (!speechStarted && error == SpeechRecognizer.ERROR_NO_MATCH)
+                ) {
+                    if (error == 11 || error == SpeechRecognizer.ERROR_CLIENT) {
+                        inlineSpeechBlockedByDevice = true
+                    }
+                    _state.value = VoiceInputState.AutoFallbackToSystemMic("Switching to System Mic (code $error)")
                     return
                 }
 
@@ -140,10 +164,7 @@ class VoiceInputManager(private val context: Context) {
                 if (best.isNotBlank()) {
                     _state.value = VoiceInputState.Result(best)
                 } else {
-                    _state.value = VoiceInputState.Error(
-                        message = "No speech recognized. Tap System Mic to speak.",
-                        suggestSystemMic = true
-                    )
+                    _state.value = VoiceInputState.AutoFallbackToSystemMic("No inline match")
                 }
             }
 
@@ -151,6 +172,7 @@ class VoiceInputManager(private val context: Context) {
                 val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val partial = matches?.firstOrNull().orEmpty().trim()
                 if (partial.isNotBlank()) {
+                    speechStarted = true
                     lastPartialText = partial
                     _state.value = VoiceInputState.Partial(partial)
                 }
@@ -164,10 +186,8 @@ class VoiceInputManager(private val context: Context) {
         runCatching {
             recognizer.startListening(intent)
         }.onFailure {
-            _state.value = VoiceInputState.Error(
-                message = "Inline voice unavailable on this device. Tap System Mic.",
-                suggestSystemMic = true
-            )
+            inlineSpeechBlockedByDevice = true
+            _state.value = VoiceInputState.AutoFallbackToSystemMic("Opening System Mic")
         }
     }
 
@@ -193,6 +213,7 @@ class VoiceInputManager(private val context: Context) {
 
     fun resetState() {
         lastPartialText = ""
+        speechStarted = false
         _state.value = VoiceInputState.Idle
         _rmsLevel.value = 0f
     }

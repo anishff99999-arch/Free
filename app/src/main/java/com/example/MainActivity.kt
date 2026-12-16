@@ -130,15 +130,13 @@ class MainActivity : ComponentActivity() {
                 latestSettings = settings
             }
 
-            LaunchedEffect(startVoiceOnResume) {
-                if (startVoiceOnResume) {
-                    startVoiceOnResume = false
-                    viewModel.startVoiceListening()
-                }
-            }
-
             NovaFlowTheme(themeMode = settings.themeMode) {
-                NovaFlowApp(viewModel = viewModel, container = container)
+                NovaFlowApp(
+                    viewModel = viewModel,
+                    container = container,
+                    startVoiceRequested = startVoiceOnResume,
+                    onConsumeVoiceRequest = { startVoiceOnResume = false }
+                )
             }
         }
     }
@@ -153,24 +151,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Keep Normal Chat Mode clean without displaying the floating orb over the chat
-        val container = AppContainer.getInstance(applicationContext)
-        if (container.voiceInputManager.isAvailable()) {
-            // If service is running, hide overlay while MainActivity is in foreground
-            if (com.example.avatar.OrbStateHolder.isServiceRunning.value) {
-                FloatingOrbService.hideOrb(this)
-            }
+        com.example.avatar.OrbStateHolder.setAppInForeground(true)
+        if (com.example.avatar.OrbStateHolder.isServiceRunning.value) {
+            FloatingOrbService.hideOrb(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.example.avatar.OrbStateHolder.setAppInForeground(true)
+        if (com.example.avatar.OrbStateHolder.isServiceRunning.value) {
+            FloatingOrbService.hideOrb(this)
         }
     }
 
     override fun onStop() {
         super.onStop()
+        com.example.avatar.OrbStateHolder.setAppInForeground(false)
         val canDraw = Settings.canDrawOverlays(this)
-        if (canDraw && com.example.avatar.OrbStateHolder.isServiceRunning.value) {
-            // If Floating Orb or Show-on-Minimize is active, display the small orb when minimized
-            if (latestSettings.floatingOrbEnabled || latestSettings.showOrbOnMinimize) {
-                FloatingOrbService.start(this, showOrbImmediately = true)
-            }
+        if (canDraw && (latestSettings.floatingOrbEnabled || latestSettings.showOrbOnMinimize)) {
+            FloatingOrbService.start(this, showOrbImmediately = true)
         }
     }
 }
@@ -178,7 +178,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NovaFlowApp(
     viewModel: NovaViewModel,
-    container: AppContainer
+    container: AppContainer,
+    startVoiceRequested: Boolean,
+    onConsumeVoiceRequest: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -254,6 +256,14 @@ private fun NovaFlowApp(
         }
     }
 
+    LaunchedEffect(startVoiceRequested) {
+        if (startVoiceRequested) {
+            onConsumeVoiceRequest()
+            navigateTo(NovaRoute.CHAT.route)
+            viewModel.startVoiceListening()
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
@@ -324,6 +334,10 @@ private fun NovaFlowApp(
                             ttsPlaybackState = ttsPlaybackState,
                             onToggleCodingMode = viewModel::setCodingMode,
                             onToggleWebSearch = viewModel::setWebSearchOneShot,
+                            onToggleAutoSpeak = { enabled ->
+                                viewModel.updateSettings { it.copy(autoSpeakReplies = enabled) }
+                                if (!enabled) viewModel.stopSpeech()
+                            },
                             onAttachImage = viewModel::setAttachedImageUri,
                             onStartVoice = viewModel::startVoiceListening,
                             onStopVoice = viewModel::stopVoiceListening,

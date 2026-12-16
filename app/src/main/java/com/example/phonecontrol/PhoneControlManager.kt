@@ -60,29 +60,35 @@ class PhoneControlManager(private val context: Context) {
 
     fun launchAppSmart(packageName: String): Boolean {
         return when (packageName) {
-            "com.whatsapp" -> launchApp("com.whatsapp") ||
-                launchApp("com.whatsapp.w4b") ||
-                openUrl("https://web.whatsapp.com")
+            "com.whatsapp" -> launchWhatsApp()
             "com.instagram.android" -> launchInstagram()
             "com.google.android.youtube" -> launchYouTube()
             else -> launchApp(packageName)
         }
     }
 
-    fun launchWhatsApp(): Boolean = launchAppOrWeb(
-        packageName = "com.whatsapp",
-        fallbackUrl = "https://web.whatsapp.com"
-    )
+    fun launchWhatsApp(): Boolean {
+        if (launchApp("com.whatsapp") || launchApp("com.whatsapp.w4b")) return true
+        val matched = getInstalledLaunchableApps().firstOrNull { "whatsapp" in it.label.lowercase() }
+        if (matched != null && launchApp(matched.packageName)) return true
+        return openUrl("https://web.whatsapp.com")
+    }
 
-    fun launchInstagram(): Boolean = launchAppOrWeb(
-        packageName = "com.instagram.android",
-        fallbackUrl = "https://www.instagram.com"
-    )
+    fun launchInstagram(): Boolean {
+        if (launchApp("com.instagram.android") || launchApp("com.instagram.lite")) return true
+        val matched = getInstalledLaunchableApps().firstOrNull { "instagram" in it.label.lowercase() }
+        if (matched != null && launchApp(matched.packageName)) return true
+        return openUrl("https://www.instagram.com")
+    }
 
-    fun launchYouTube(): Boolean = launchAppOrWeb(
-        packageName = "com.google.android.youtube",
-        fallbackUrl = "https://www.youtube.com"
-    )
+    fun launchYouTube(): Boolean {
+        if (launchApp("com.google.android.youtube")) return true
+        val matched = getInstalledLaunchableApps().firstOrNull {
+            "youtube" in it.label.lowercase() && "music" !in it.label.lowercase()
+        } ?: getInstalledLaunchableApps().firstOrNull { "youtube" in it.label.lowercase() }
+        if (matched != null && launchApp(matched.packageName)) return true
+        return openUrl("vnd.youtube://") || openUrl("https://m.youtube.com")
+    }
 
     fun launchCamera(): Boolean {
         val installedCamera = getInstalledLaunchableApps().firstOrNull { app ->
@@ -216,9 +222,10 @@ class PhoneControlManager(private val context: Context) {
         // 2. App Launch Commands (English + Hinglish + Hindi Devanagari)
         val hasOpenIntent = containsAny(
             lower,
-            "open", "launch", "start", "kholo", "khol do", "khol", "kholna",
-            "chalao", "chala do", "chalu karo", "open karo", "open kar do",
-            "खोलो", "खोल दो", "खोलिए", "खोल", "चलाओ", "चला दो", "चला", "शुरू करो", "ओपन"
+            "open", "launch", "start", "run", "play", "kholo", "khol do", "khol", "kholna",
+            "chalao", "chala do", "chala", "chalu", "lagao", "dikhao", "on karo",
+            "खोलो", "खोल दो", "खोलिए", "खोलें", "खोल", "चलाओ", "चला दो", "चलाएं", "चला",
+            "शुरू करो", "लगाओ", "दिखाओ", "ऑन करो", "ओपन"
         )
         if (hasOpenIntent) {
             val cleanedTarget = extractAppTarget(lower)
@@ -278,9 +285,11 @@ class PhoneControlManager(private val context: Context) {
             "nova flow", "nova", "please", "plz", "hey", "krpya", "kripya",
             "कृपया", "जरा", "ज़रा", "भाई", "यार", "मेरा", "मेरी", "फोन में", "phone me", "phone mein",
             "open kar do", "open karo", "chalu karo", "chala do", "khol do", "kholna",
-            "शुरू करो", "खोल दो", "खोलिए", "चला दो", "ओपन करो",
-            "open", "launch", "start", "kholo", "khol", "chalao", "karo", "kar", "do",
-            "खोलो", "खोल", "चलाओ", "चला", "ओपन", "करो", "दो", "ऐप", "एप", "एप्प", "app"
+            "शुरू करो", "खोल दो", "खोलिए", "खोलें", "चला दो", "चलाएं", "ओपन करो", "ऑन करो",
+            "open", "launch", "start", "play", "kholo", "khol", "chalao", "chala", "chalu",
+            "lagao", "dikhao", "karo", "kar", "do", "hai",
+            "खोलो", "खोल", "चलाओ", "चला", "लगाओ", "दिखाओ", "ओपन", "करो", "दो", "है", "ना",
+            "ऐप", "एप", "एप्प", "app"
         )
         var cleaned = lower.replace(Regex("[।,!?.\"]+"), " ")
         removePhrases.forEach { phrase ->
@@ -296,7 +305,8 @@ class PhoneControlManager(private val context: Context) {
                 VoiceActionParseResult.OpenApp("WhatsApp", "com.whatsapp")
             containsAny(target, "instagram", "insta", "इंस्टाग्राम", "इंस्टा") ->
                 VoiceActionParseResult.OpenApp("Instagram", "com.instagram.android")
-            containsAny(target, "youtube", "यूट्यूब") || compact == "yt" || compact == "यूटीयूब" ->
+            containsAny(target, "youtube", "you tube", "यूट्यूब", "युट्यूब", "यू ट्यूब", "यु ट्यूब") ||
+                compact == "yt" || compact == "यूटीयूब" ->
                 VoiceActionParseResult.OpenApp("YouTube", "com.google.android.youtube")
             containsAny(target, "chrome", "क्रोम") ->
                 VoiceActionParseResult.OpenApp("Chrome", "com.android.chrome")

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material3.AssistChip
@@ -115,6 +116,7 @@ fun ChatScreen(
     ttsPlaybackState: TtsPlaybackState,
     onToggleCodingMode: (Boolean) -> Unit,
     onToggleWebSearch: (Boolean) -> Unit,
+    onToggleAutoSpeak: (Boolean) -> Unit,
     onAttachImage: (Uri?) -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -154,8 +156,19 @@ fun ChatScreen(
             if (text.isNotBlank()) {
                 onSystemVoiceResult(text)
             } else {
+                onDismissVoiceError()
                 onShowMessage("No speech detected. Try typing or speaking again.")
             }
+        } else {
+            onDismissVoiceError()
+        }
+    }
+
+    LaunchedEffect(voiceInputState) {
+        if (voiceInputState is VoiceInputState.AutoFallbackToSystemMic) {
+            onDismissVoiceError()
+            runCatching { systemVoiceLauncher.launch(onCreateSystemVoiceIntent()) }
+                .onFailure { onShowMessage("System voice recognizer unavailable on this device.") }
         }
     }
 
@@ -273,6 +286,24 @@ fun ChatScreen(
                             )
                         },
                         modifier = Modifier.testTag("web_search_chip")
+                    )
+
+                    FilterChip(
+                        selected = settings.autoSpeakReplies,
+                        onClick = { onToggleAutoSpeak(!settings.autoSpeakReplies) },
+                        label = { Text(if (settings.autoSpeakReplies) "Voice ON" else "Voice Muted") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (settings.autoSpeakReplies) {
+                                    Icons.Filled.VolumeUp
+                                } else {
+                                    Icons.Filled.VolumeOff
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("voice_reply_chip")
                     )
 
                     if (ttsPlaybackState != TtsPlaybackState.IDLE) {

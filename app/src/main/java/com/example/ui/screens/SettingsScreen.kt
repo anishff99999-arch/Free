@@ -390,6 +390,9 @@ fun SettingsScreen(
                                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
                                 onToggleFloatingService(enabled)
+                                if (enabled) {
+                                    onShowMessage("Floating 3D Orb enabled! Minimize the app to use it over other apps.")
+                                }
                             }
                         }
                     },

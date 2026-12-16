@@ -118,7 +118,10 @@ class FloatingOrbService : Service() {
                 promoteToForeground()
                 serviceScope.launch {
                     val settings = appContainer.settingsDataStore.settingsFlow.first()
-                    if (settings.floatingOrbEnabled && Settings.canDrawOverlays(this@FloatingOrbService)) {
+                    if (settings.floatingOrbEnabled &&
+                        Settings.canDrawOverlays(this@FloatingOrbService) &&
+                        !OrbStateHolder.isAppInForeground.value
+                    ) {
                         showOverlayIfPermitted()
                     }
                 }
@@ -142,7 +145,7 @@ class FloatingOrbService : Service() {
     }
 
     private fun showOverlayIfPermitted() {
-        if (!Settings.canDrawOverlays(this) || isOrbShown) return
+        if (!Settings.canDrawOverlays(this) || isOrbShown || OrbStateHolder.isAppInForeground.value) return
 
         serviceScope.launch {
             val saved = appContainer.settingsDataStore.settingsFlow.first()
@@ -323,7 +326,7 @@ class FloatingOrbService : Service() {
             val intent = Intent(context, FloatingOrbService::class.java).apply {
                 action = ACTION_HIDE_ORB
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun stop(context: Context) {
