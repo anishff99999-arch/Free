@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -115,6 +118,9 @@ fun ChatScreen(
     onAttachImage: (Uri?) -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onCreateSystemVoiceIntent: () -> Intent,
+    onSystemVoiceResult: (String) -> Unit,
+    onDismissVoiceError: () -> Unit,
     onSendMessage: (String) -> Unit,
     onNewChat: () -> Unit,
     onRegenerateLast: () -> Unit,
@@ -139,6 +145,20 @@ fun ChatScreen(
         }
     }
 
+    val systemVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val text = matches?.firstOrNull().orEmpty().trim()
+            if (text.isNotBlank()) {
+                onSystemVoiceResult(text)
+            } else {
+                onShowMessage("No speech detected. Try typing or speaking again.")
+            }
+        }
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -160,6 +180,7 @@ fun ChatScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .imePadding()
     ) {
         // Top Mode & Status Strip
         Surface(
@@ -417,8 +438,67 @@ fun ChatScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    AssistChip(
+                        onClick = {
+                            onStopVoice()
+                            runCatching { systemVoiceLauncher.launch(onCreateSystemVoiceIntent()) }
+                                .onFailure { onShowMessage("System voice recognizer unavailable.") }
+                        },
+                        label = { Text("System Mic") }
+                    )
                     IconButton(onClick = onStopVoice) {
                         Icon(Icons.Filled.Stop, contentDescription = "Stop listening")
+                    }
+                }
+            }
+        }
+
+        // Inline Non-Blocking Voice Error Banner with Google System Mic Fallback
+        AnimatedVisibility(visible = voiceInputState is VoiceInputState.Error) {
+            val err = voiceInputState as? VoiceInputState.Error
+            if (err != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = err.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (err.suggestSystemMic) {
+                            AssistChip(
+                                onClick = {
+                                    onDismissVoiceError()
+                                    runCatching { systemVoiceLauncher.launch(onCreateSystemVoiceIntent()) }
+                                        .onFailure { onShowMessage("System voice recognizer unavailable on this device.") }
+                                },
+                                label = { Text("System Mic") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Mic,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        }
+                        IconButton(onClick = onDismissVoiceError) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss voice error",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
             }
@@ -548,25 +628,29 @@ fun ChatScreen(
                     )
                 }
 
+                val canSend = !isGenerating && (inputText.isNotBlank() || attachedImageUri != null)
                 IconButton(
                     onClick = {
-                        if (inputText.isNotBlank() || attachedImageUri != null) {
+                        if (canSend) {
                             val toSend = inputText
                             inputText = ""
                             onSendMessage(toSend)
                         }
                     },
-                    enabled = !isGenerating && (inputText.isNotBlank() || attachedImageUri != null),
+                    enabled = canSend,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(
+                            if (canSend) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        )
                         .testTag("send_message_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send message",
-                        tint = MaterialTheme.colorScheme.onPrimary
+                        tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (canSend) 1f else 0.6f)
                     )
                 }
             }

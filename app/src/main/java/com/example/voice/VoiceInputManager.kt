@@ -16,12 +16,16 @@ sealed interface VoiceInputState {
     data object Listening : VoiceInputState
     data class Partial(val text: String) : VoiceInputState
     data class Result(val text: String) : VoiceInputState
-    data class Error(val message: String) : VoiceInputState
+    data class Error(
+        val message: String,
+        val suggestSystemMic: Boolean = true
+    ) : VoiceInputState
 }
 
 class VoiceInputManager(private val context: Context) {
     private val appContext = context.applicationContext
     private var speechRecognizer: SpeechRecognizer? = null
+    private var lastPartialText: String = ""
 
     private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
@@ -31,14 +35,51 @@ class VoiceInputManager(private val context: Context) {
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
+    fun createSpeechIntent(languageMode: LanguageMode, promptText: String? = null): Intent {
+        val localeTag = when (languageMode) {
+            LanguageMode.HINDI -> "hi-IN"
+            LanguageMode.ENGLISH -> "en-IN"
+            LanguageMode.AUTO -> "hi-IN"
+        }
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+            if (!promptText.isNullOrBlank()) {
+                putExtra(RecognizerIntent.EXTRA_PROMPT, promptText)
+            }
+        }
+    }
+
     fun startListening(languageMode: LanguageMode) {
         if (!isAvailable()) {
-            _state.value = VoiceInputState.Error("Speech recognition service is unavailable on this device.")
+            _state.value = VoiceInputState.Error(
+                message = "Inline speech service unavailable. Tap System Mic below.",
+                suggestSystemMic = true
+            )
             return
         }
-        stopListening()
+        destroyRecognizerOnly()
+        lastPartialText = ""
 
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+        val recognizer = runCatching {
+            SpeechRecognizer.createSpeechRecognizer(appContext)
+        }.getOrNull()
+
+        if (recognizer == null) {
+            _state.value = VoiceInputState.Error(
+                message = "Could not start inline mic. Tap System Mic below.",
+                suggestSystemMic = true
+            )
+            return
+        }
+
         speechRecognizer = recognizer
 
         recognizer.setRecognitionListener(object : RecognitionListener {
@@ -49,7 +90,6 @@ class VoiceInputManager(private val context: Context) {
             override fun onBeginningOfSpeech() {}
 
             override fun onRmsChanged(rmsdB: Float) {
-                // Normalize Android RMS dB (-2..10) into 0f..1f for orb reactivity
                 val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                 _rmsLevel.value = normalized
             }
@@ -62,26 +102,48 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onError(error: Int) {
                 _rmsLevel.value = 0f
-                val message = when (error) {
-                    SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error."
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-                    SpeechRecognizer.ERROR_NETWORK,
-                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error during speech recognition."
-                    SpeechRecognizer.ERROR_NO_MATCH -> "Could not hear clearly. Please try again."
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected."
-                    else -> "Voice recognition failed (code $error)."
+                // If partial speech was already captured before silence/timeout, deliver it!
+                if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                    lastPartialText.isNotBlank()
+                ) {
+                    val captured = lastPartialText
+                    lastPartialText = ""
+                    _state.value = VoiceInputState.Result(captured)
+                    return
                 }
-                _state.value = VoiceInputState.Error(message)
+
+                val (message, suggestSystem) = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO ->
+                        "Microphone audio error. Tap System Mic to speak." to true
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "Microphone permission required." to false
+                    SpeechRecognizer.ERROR_NETWORK,
+                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "Network error during voice recognition." to true
+                    SpeechRecognizer.ERROR_NO_MATCH ->
+                        "Could not hear clearly. Speak closer or tap System Mic." to true
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        "No speech detected. Tap Mic or System Mic to try again." to true
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                        "Voice recognizer busy. Tap System Mic or retry." to true
+                    else ->
+                        "Voice input paused (code $error). Tap System Mic to speak." to true
+                }
+                _state.value = VoiceInputState.Error(message, suggestSystemMic = suggestSystem)
             }
 
             override fun onResults(results: Bundle?) {
                 _rmsLevel.value = 0f
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val best = matches?.firstOrNull().orEmpty().trim()
+                val best = matches?.firstOrNull().orEmpty().trim().ifBlank { lastPartialText }
+                lastPartialText = ""
                 if (best.isNotBlank()) {
                     _state.value = VoiceInputState.Result(best)
                 } else {
-                    _state.value = VoiceInputState.Error("No speech recognized.")
+                    _state.value = VoiceInputState.Error(
+                        message = "No speech recognized. Tap System Mic to speak.",
+                        suggestSystemMic = true
+                    )
                 }
             }
 
@@ -89,6 +151,7 @@ class VoiceInputManager(private val context: Context) {
                 val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val partial = matches?.firstOrNull().orEmpty().trim()
                 if (partial.isNotBlank()) {
+                    lastPartialText = partial
                     _state.value = VoiceInputState.Partial(partial)
                 }
             }
@@ -96,36 +159,40 @@ class VoiceInputManager(private val context: Context) {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
-        val localeTag = when (languageMode) {
-            LanguageMode.HINDI -> "hi-IN"
-            LanguageMode.ENGLISH -> "en-IN"
-            LanguageMode.AUTO -> "hi-IN"
-        }
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        }
+        val intent = createSpeechIntent(languageMode)
         _state.value = VoiceInputState.Listening
-        recognizer.startListening(intent)
+        runCatching {
+            recognizer.startListening(intent)
+        }.onFailure {
+            _state.value = VoiceInputState.Error(
+                message = "Inline voice unavailable on this device. Tap System Mic.",
+                suggestSystemMic = true
+            )
+        }
     }
 
     fun stopListening() {
         _rmsLevel.value = 0f
+        val capturedPartial = lastPartialText.trim()
+        lastPartialText = ""
+        destroyRecognizerOnly()
+        if (capturedPartial.isNotBlank()) {
+            _state.value = VoiceInputState.Result(capturedPartial)
+        } else if (_state.value is VoiceInputState.Listening || _state.value is VoiceInputState.Partial) {
+            _state.value = VoiceInputState.Idle
+        }
+    }
+
+    private fun destroyRecognizerOnly() {
         runCatching {
             speechRecognizer?.stopListening()
             speechRecognizer?.destroy()
         }
         speechRecognizer = null
-        if (_state.value is VoiceInputState.Listening || _state.value is VoiceInputState.Partial) {
-            _state.value = VoiceInputState.Idle
-        }
     }
 
     fun resetState() {
+        lastPartialText = ""
         _state.value = VoiceInputState.Idle
         _rmsLevel.value = 0f
     }

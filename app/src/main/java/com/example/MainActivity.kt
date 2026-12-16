@@ -12,8 +12,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -250,8 +255,9 @@ private fun NovaFlowApp(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         bottomBar = {
             if (!isWideScreen) {
                 NavigationBar {
@@ -321,6 +327,9 @@ private fun NovaFlowApp(
                             onAttachImage = viewModel::setAttachedImageUri,
                             onStartVoice = viewModel::startVoiceListening,
                             onStopVoice = viewModel::stopVoiceListening,
+                            onCreateSystemVoiceIntent = viewModel::createSystemVoiceIntent,
+                            onSystemVoiceResult = viewModel::onSystemVoiceResult,
+                            onDismissVoiceError = viewModel::dismissVoiceError,
                             onSendMessage = { text ->
                                 viewModel.sendMessage(text, contextForImage = context)
                             },
@@ -432,6 +441,13 @@ private fun NovaFlowApp(
                         )
                     }
                 }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                )
             }
         }
     }

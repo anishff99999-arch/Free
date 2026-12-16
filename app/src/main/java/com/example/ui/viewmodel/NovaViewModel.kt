@@ -137,7 +137,6 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
                     }
                     is VoiceInputState.Error -> {
                         OrbStateHolder.setOrbState(OrbState.ERROR, inputState.message)
-                        _statusBanner.value = inputState.message
                         delay(1600)
                         OrbStateHolder.setOrbState(OrbState.IDLE, "Tap orb for Nova Flow")
                     }
@@ -258,6 +257,26 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
     fun stopVoiceListening() {
         container.voiceInputManager.stopListening()
         OrbStateHolder.setOrbState(OrbState.IDLE, "Tap orb for Nova Flow")
+    }
+
+    fun dismissVoiceError() {
+        container.voiceInputManager.resetState()
+        OrbStateHolder.setOrbState(OrbState.IDLE, "Tap orb for Nova Flow")
+    }
+
+    fun onSystemVoiceResult(spokenText: String) {
+        val clean = spokenText.trim()
+        if (clean.isBlank()) return
+        container.voiceInputManager.resetState()
+        OrbStateHolder.setOrbState(OrbState.IDLE, "Tap orb for Nova Flow")
+        sendMessage(clean, contextForImage = null, speakReply = true)
+    }
+
+    fun createSystemVoiceIntent(): android.content.Intent {
+        return container.voiceInputManager.createSpeechIntent(
+            languageMode = settings.value.languageMode,
+            promptText = "Speak in Hindi or English…"
+        )
     }
 
     fun speakText(text: String) {
