@@ -309,8 +309,20 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
         if (imageUri == null && trimmed.isNotBlank()) {
             when (val cmd = container.phoneControlManager.tryParseDeviceCommand(trimmed)) {
                 is VoiceActionParseResult.OpenApp -> {
-                    val launched = container.phoneControlManager.launchApp(cmd.packageName)
+                    val launched = container.phoneControlManager.launchAppSmart(cmd.packageName)
                     val msg = if (launched) "Opening ${cmd.appLabel}…" else "${cmd.appLabel} is not installed on this device."
+                    viewModelScope.launch { recordLocalActionTurn(trimmed, msg, speakReply) }
+                    return
+                }
+                VoiceActionParseResult.OpenGames -> {
+                    val launched = container.phoneControlManager.openGamesCategory()
+                    val msg = if (launched) "Opening Games…" else "Could not find a games launcher on this device."
+                    viewModelScope.launch { recordLocalActionTurn(trimmed, msg, speakReply) }
+                    return
+                }
+                VoiceActionParseResult.OpenCamera -> {
+                    val launched = container.phoneControlManager.launchCamera()
+                    val msg = if (launched) "Opening Camera…" else "Could not open Camera."
                     viewModelScope.launch { recordLocalActionTurn(trimmed, msg, speakReply) }
                     return
                 }
@@ -374,7 +386,7 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
             var finalError: String? = null
             var finalText = ""
             var usedProviderLabel = currentSettings.aiProvider.displayName
-            val sources: List<WebSource> = webResult?.sources.orEmpty()
+            var sources: List<WebSource> = webResult?.sources.orEmpty()
 
             container.aiBrainRouter.streamResponse(
                 userPrompt = userMsg.content,
@@ -392,6 +404,9 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
                     is AiStreamEvent.Completed -> {
                         finalText = event.finalText
                         usedProviderLabel = event.providerLabel
+                        if (event.sources.isNotEmpty()) {
+                            sources = event.sources
+                        }
                     }
                     is AiStreamEvent.Failed -> {
                         finalError = event.errorMessage

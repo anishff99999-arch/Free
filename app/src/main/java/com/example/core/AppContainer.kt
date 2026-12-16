@@ -20,7 +20,7 @@ class AppContainer(context: Context) {
     val cloudSyncRepository = CloudSyncRepository(appContext)
     val repository = NovaRepository(database.novaDao(), cloudSyncRepository)
     val webSearchService = WebSearchService(networkMonitor)
-    val aiBrainRouter = AiBrainRouter(networkMonitor)
+    val aiBrainRouter = AiBrainRouter(networkMonitor, webSearchService)
     val voiceInputManager = VoiceInputManager(appContext)
     val voiceOutputManager = VoiceOutputManager(appContext)
     val phoneControlManager = PhoneControlManager(appContext)

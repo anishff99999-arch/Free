@@ -69,4 +69,31 @@ class ExampleRobolectricTest {
         val normalChat = manager.tryParseDeviceCommand("Explain Kotlin coroutines in Hindi")
         assertEquals(VoiceActionParseResult.NotADeviceCommand, normalChat)
     }
+
+    @Test
+    fun `phone control parses Hindi Devanagari and natural Hinglish app commands`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = PhoneControlManager(context)
+
+        val hindiWa = manager.tryParseDeviceCommand("व्हाट्सएप खोलो")
+        assertTrue(hindiWa is VoiceActionParseResult.OpenApp)
+        assertEquals("com.whatsapp", (hindiWa as VoiceActionParseResult.OpenApp).packageName)
+
+        val hindiYt = manager.tryParseDeviceCommand("यूट्यूब चलाओ")
+        assertTrue(hindiYt is VoiceActionParseResult.OpenApp)
+        assertEquals("com.google.android.youtube", (hindiYt as VoiceActionParseResult.OpenApp).packageName)
+
+        val hinglishIg = manager.tryParseDeviceCommand("Instagram open kar do")
+        assertTrue(hinglishIg is VoiceActionParseResult.OpenApp)
+        assertEquals("com.instagram.android", (hinglishIg as VoiceActionParseResult.OpenApp).packageName)
+
+        val games = manager.tryParseDeviceCommand("games kholo")
+        assertEquals(VoiceActionParseResult.OpenGames, games)
+
+        val hindiCall = manager.tryParseDeviceCommand("9876543210 पर कॉल करो")
+        assertTrue(hindiCall is VoiceActionParseResult.RequireConfirmation)
+        val callAction = (hindiCall as VoiceActionParseResult.RequireConfirmation).confirmation
+        assertTrue(callAction is PendingActionConfirmation.CallNumber)
+        assertEquals("9876543210", (callAction as PendingActionConfirmation.CallNumber).phoneNumber)
+    }
 }

@@ -86,44 +86,53 @@ class WebSearchService(
                 }
             }
 
-            runCatching {
-                val wikiUrl = "https://en.wikipedia.org/w/api.php".toHttpUrl().newBuilder()
-                    .addQueryParameter("action", "query")
-                    .addQueryParameter("list", "search")
-                    .addQueryParameter("srsearch", trimmedQuery)
-                    .addQueryParameter("srlimit", "4")
-                    .addQueryParameter("format", "json")
-                    .build()
-                val wikiReq = Request.Builder()
-                    .url(wikiUrl)
-                    .header("User-Agent", "NovaFlowAI-Android/1.0")
-                    .build()
-                client.newCall(wikiReq).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        if (body.isNotBlank()) {
-                            val queryObj = JSONObject(body).optJSONObject("query")
-                            val searchArr = queryObj?.optJSONArray("search")
-                            if (searchArr != null) {
-                                for (i in 0 until searchArr.length()) {
-                                    val item = searchArr.optJSONObject(i) ?: continue
-                                    val title = item.optString("title", "")
-                                    val snippetHtml = item.optString("snippet", "")
-                                    val cleanSnippet = snippetHtml
-                                        .replace(Regex("<[^>]*>"), "")
-                                        .replace("&quot;", "\"")
-                                        .replace("&amp;", "&")
-                                        .trim()
-                                    if (title.isNotBlank()) {
-                                        val pageUrl = "https://en.wikipedia.org/wiki/${title.replace(" ", "_")}"
-                                        sources.add(
-                                            WebSource(
-                                                title = title,
-                                                url = pageUrl,
-                                                snippet = cleanSnippet
+            val wikiHosts = buildList {
+                if (Regex("[\\u0900-\\u097F]").containsMatchIn(trimmedQuery)) {
+                    add("hi.wikipedia.org")
+                }
+                add("en.wikipedia.org")
+            }
+
+            wikiHosts.forEach { wikiHost ->
+                runCatching {
+                    val wikiUrl = "https://$wikiHost/w/api.php".toHttpUrl().newBuilder()
+                        .addQueryParameter("action", "query")
+                        .addQueryParameter("list", "search")
+                        .addQueryParameter("srsearch", trimmedQuery)
+                        .addQueryParameter("srlimit", "3")
+                        .addQueryParameter("format", "json")
+                        .build()
+                    val wikiReq = Request.Builder()
+                        .url(wikiUrl)
+                        .header("User-Agent", "NovaFlowAI-Android/1.0")
+                        .build()
+                    client.newCall(wikiReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string().orEmpty()
+                            if (body.isNotBlank()) {
+                                val queryObj = JSONObject(body).optJSONObject("query")
+                                val searchArr = queryObj?.optJSONArray("search")
+                                if (searchArr != null) {
+                                    for (i in 0 until searchArr.length()) {
+                                        val item = searchArr.optJSONObject(i) ?: continue
+                                        val title = item.optString("title", "")
+                                        val snippetHtml = item.optString("snippet", "")
+                                        val cleanSnippet = snippetHtml
+                                            .replace(Regex("<[^>]*>"), "")
+                                            .replace("&quot;", "\"")
+                                            .replace("&amp;", "&")
+                                            .trim()
+                                        if (title.isNotBlank()) {
+                                            val pageUrl = "https://$wikiHost/wiki/${title.replace(" ", "_")}"
+                                            sources.add(
+                                                WebSource(
+                                                    title = title,
+                                                    url = pageUrl,
+                                                    snippet = cleanSnippet
+                                                )
                                             )
-                                        )
-                                        summaryLines.add("• $title: $cleanSnippet")
+                                            summaryLines.add("• $title: $cleanSnippet")
+                                        }
                                     }
                                 }
                             }

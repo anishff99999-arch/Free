@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.example.domain.PendingActionConfirmation
@@ -22,6 +23,8 @@ data class ContactMatch(
 
 sealed interface VoiceActionParseResult {
     data class OpenApp(val appLabel: String, val packageName: String) : VoiceActionParseResult
+    data object OpenGames : VoiceActionParseResult
+    data object OpenCamera : VoiceActionParseResult
     data class OpenSettingsScreen(val title: String, val action: String) : VoiceActionParseResult
     data class RequireConfirmation(val confirmation: PendingActionConfirmation) : VoiceActionParseResult
     data class NeedContactsPermission(val contactQuery: String, val isSms: Boolean, val smsBody: String = "") : VoiceActionParseResult
@@ -55,6 +58,17 @@ class PhoneControlManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun launchAppSmart(packageName: String): Boolean {
+        return when (packageName) {
+            "com.whatsapp" -> launchApp("com.whatsapp") ||
+                launchApp("com.whatsapp.w4b") ||
+                openUrl("https://web.whatsapp.com")
+            "com.instagram.android" -> launchInstagram()
+            "com.google.android.youtube" -> launchYouTube()
+            else -> launchApp(packageName)
+        }
+    }
+
     fun launchWhatsApp(): Boolean = launchAppOrWeb(
         packageName = "com.whatsapp",
         fallbackUrl = "https://web.whatsapp.com"
@@ -69,6 +83,23 @@ class PhoneControlManager(private val context: Context) {
         packageName = "com.google.android.youtube",
         fallbackUrl = "https://www.youtube.com"
     )
+
+    fun launchCamera(): Boolean {
+        val installedCamera = getInstalledLaunchableApps().firstOrNull { app ->
+            val l = app.label.lowercase()
+            val p = app.packageName.lowercase()
+            "camera" in l || ".camera" in p
+        }
+        if (installedCamera != null && launchApp(installedCamera.packageName)) {
+            return true
+        }
+        return runCatching {
+            val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
 
     fun openGamesCategory(): Boolean {
         val playGames = launchApp("com.google.android.play.games")
@@ -156,51 +187,59 @@ class PhoneControlManager(private val context: Context) {
         val text = rawInput.trim()
         val lower = text.lowercase()
 
-        // 1. Settings shortcuts
-        when {
-            lower in listOf("open settings", "settings kholo", "phone settings") ->
-                return VoiceActionParseResult.OpenSettingsScreen("Phone Settings", Settings.ACTION_SETTINGS)
-            "wifi settings" in lower || "wi-fi settings" in lower ->
-                return VoiceActionParseResult.OpenSettingsScreen("Wi-Fi Settings", Settings.ACTION_WIFI_SETTINGS)
-            "bluetooth settings" in lower ->
-                return VoiceActionParseResult.OpenSettingsScreen("Bluetooth Settings", Settings.ACTION_BLUETOOTH_SETTINGS)
+        // 1. Settings shortcuts (English, Hinglish, and Hindi Devanagari)
+        if (containsAny(lower, "setting", "सेटिंग", "सेटिंग्स")) {
+            return when {
+                containsAny(lower, "wifi", "wi-fi", "वाईफाई", "वाई-फाई") ->
+                    VoiceActionParseResult.OpenSettingsScreen("Wi-Fi Settings", Settings.ACTION_WIFI_SETTINGS)
+                containsAny(lower, "bluetooth", "ब्लूटूथ") ->
+                    VoiceActionParseResult.OpenSettingsScreen("Bluetooth Settings", Settings.ACTION_BLUETOOTH_SETTINGS)
+                containsAny(lower, "display", "brightness", "डिस्प्ले", "स्क्रीन") ->
+                    VoiceActionParseResult.OpenSettingsScreen("Display Settings", Settings.ACTION_DISPLAY_SETTINGS)
+                containsAny(lower, "battery", "बैटरी") ->
+                    VoiceActionParseResult.OpenSettingsScreen("Battery Settings", Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                containsAny(lower, "sound", "volume", "साउंड", "आवाज़") ->
+                    VoiceActionParseResult.OpenSettingsScreen("Sound Settings", Settings.ACTION_SOUND_SETTINGS)
+                containsAny(lower, "location", "gps", "लोकेशन") ->
+                    VoiceActionParseResult.OpenSettingsScreen("Location Settings", Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                else ->
+                    VoiceActionParseResult.OpenSettingsScreen("Phone Settings", Settings.ACTION_SETTINGS)
+            }
+        }
+        if (containsAny(lower, "wifi settings", "wi-fi settings", "वाईफाई सेटिंग")) {
+            return VoiceActionParseResult.OpenSettingsScreen("Wi-Fi Settings", Settings.ACTION_WIFI_SETTINGS)
+        }
+        if (containsAny(lower, "bluetooth settings", "ब्लूटूथ सेटिंग")) {
+            return VoiceActionParseResult.OpenSettingsScreen("Bluetooth Settings", Settings.ACTION_BLUETOOTH_SETTINGS)
         }
 
-        // 2. Quick app launch commands (English + Hinglish)
-        val openMatch = Regex("^(?:open|launch|start|kholo)\\s+(.+)$", RegexOption.IGNORE_CASE).find(lower)
-            ?: Regex("^(.+?)\\s+(?:kholo|open karo|chalu karo)$", RegexOption.IGNORE_CASE).find(lower)
-
-        if (openMatch != null) {
-            val target = openMatch.groupValues[1].trim()
-            when {
-                "whatsapp" in target -> return VoiceActionParseResult.OpenApp("WhatsApp", "com.whatsapp")
-                "instagram" in target || "insta" == target -> return VoiceActionParseResult.OpenApp("Instagram", "com.instagram.android")
-                "youtube" in target -> return VoiceActionParseResult.OpenApp("YouTube", "com.google.android.youtube")
-                else -> {
-                    val matched = getInstalledLaunchableApps().firstOrNull {
-                        it.label.lowercase() == target || target in it.label.lowercase()
-                    }
-                    if (matched != null) {
-                        return VoiceActionParseResult.OpenApp(matched.label, matched.packageName)
-                    }
-                }
+        // 2. App Launch Commands (English + Hinglish + Hindi Devanagari)
+        val hasOpenIntent = containsAny(
+            lower,
+            "open", "launch", "start", "kholo", "khol do", "khol", "kholna",
+            "chalao", "chala do", "chalu karo", "open karo", "open kar do",
+            "खोलो", "खोल दो", "खोलिए", "खोल", "चलाओ", "चला दो", "चला", "शुरू करो", "ओपन"
+        )
+        if (hasOpenIntent) {
+            val cleanedTarget = extractAppTarget(lower)
+            if (cleanedTarget.isNotBlank()) {
+                resolveKnownAppOrInstalled(cleanedTarget)?.let { return it }
             }
         }
 
-        // 3. Call preparation with confirmation
-        val callMatch = Regex("^(?:call|dial|phone karo)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)
-        if (callMatch != null) {
-            val target = callMatch.groupValues[1].trim()
-            val digitsOnly = target.filter { it.isDigit() || it == '+' }
-            if (digitsOnly.length >= 3 && digitsOnly.length >= target.length / 2) {
+        // 3. Call preparation with confirmation (English + Hinglish + Hindi Devanagari)
+        val callTarget = extractCallTarget(text)
+        if (callTarget != null) {
+            val digitsOnly = callTarget.filter { it.isDigit() || it == '+' }
+            if (digitsOnly.length >= 3 && digitsOnly.length >= callTarget.length / 2) {
                 return VoiceActionParseResult.RequireConfirmation(
-                    PendingActionConfirmation.CallNumber(displayName = target, phoneNumber = digitsOnly)
+                    PendingActionConfirmation.CallNumber(displayName = callTarget, phoneNumber = digitsOnly)
                 )
             }
             if (!hasContactsPermission()) {
-                return VoiceActionParseResult.NeedContactsPermission(contactQuery = target, isSms = false)
+                return VoiceActionParseResult.NeedContactsPermission(contactQuery = callTarget, isSms = false)
             }
-            val contact = searchContacts(target).firstOrNull()
+            val contact = searchContacts(callTarget).firstOrNull()
             if (contact != null) {
                 return VoiceActionParseResult.RequireConfirmation(
                     PendingActionConfirmation.CallNumber(contact.displayName, contact.phoneNumber)
@@ -208,8 +247,9 @@ class PhoneControlManager(private val context: Context) {
             }
         }
 
-        // 4. SMS preparation with confirmation: "sms Rahul hello there"
+        // 4. SMS preparation with confirmation: "sms Rahul hello" or "Rahul ko sms bhejo hello"
         val smsMatch = Regex("^(?:sms|text message)\\s+(\\S+)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)
+            ?: Regex("^(.+?)\\s+(?:ko|को)\\s+(?:sms|message|मैसेज|संदेश)\\s+(?:bhejo|karo|भेजो|करो)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)
         if (smsMatch != null) {
             val target = smsMatch.groupValues[1].trim()
             val msgBody = smsMatch.groupValues[2].trim()
@@ -231,6 +271,75 @@ class PhoneControlManager(private val context: Context) {
         }
 
         return VoiceActionParseResult.NotADeviceCommand
+    }
+
+    private fun extractAppTarget(lower: String): String {
+        val removePhrases = listOf(
+            "nova flow", "nova", "please", "plz", "hey", "krpya", "kripya",
+            "कृपया", "जरा", "ज़रा", "भाई", "यार", "मेरा", "मेरी", "फोन में", "phone me", "phone mein",
+            "open kar do", "open karo", "chalu karo", "chala do", "khol do", "kholna",
+            "शुरू करो", "खोल दो", "खोलिए", "चला दो", "ओपन करो",
+            "open", "launch", "start", "kholo", "khol", "chalao", "karo", "kar", "do",
+            "खोलो", "खोल", "चलाओ", "चला", "ओपन", "करो", "दो", "ऐप", "एप", "एप्प", "app"
+        )
+        var cleaned = lower.replace(Regex("[।,!?.\"]+"), " ")
+        removePhrases.forEach { phrase ->
+            cleaned = cleaned.replace(Regex("(^|\\s)${Regex.escape(phrase)}(\\s|$)"), " ")
+        }
+        return cleaned.trim().replace(Regex("\\s+"), " ")
+    }
+
+    private fun resolveKnownAppOrInstalled(target: String): VoiceActionParseResult? {
+        val compact = target.replace(" ", "")
+        return when {
+            containsAny(target, "whatsapp", "watsapp", "whatsap", "व्हाट्सएप", "व्हाट्सऐप", "वाट्सएप") ->
+                VoiceActionParseResult.OpenApp("WhatsApp", "com.whatsapp")
+            containsAny(target, "instagram", "insta", "इंस्टाग्राम", "इंस्टा") ->
+                VoiceActionParseResult.OpenApp("Instagram", "com.instagram.android")
+            containsAny(target, "youtube", "यूट्यूब") || compact == "yt" || compact == "यूटीयूब" ->
+                VoiceActionParseResult.OpenApp("YouTube", "com.google.android.youtube")
+            containsAny(target, "chrome", "क्रोम") ->
+                VoiceActionParseResult.OpenApp("Chrome", "com.android.chrome")
+            containsAny(target, "play store", "playstore", "प्ले स्टोर") ->
+                VoiceActionParseResult.OpenApp("Play Store", "com.android.vending")
+            containsAny(target, "maps", "google maps", "मैप्स") ->
+                VoiceActionParseResult.OpenApp("Maps", "com.google.android.apps.maps")
+            containsAny(target, "gmail", "जीमेल") ->
+                VoiceActionParseResult.OpenApp("Gmail", "com.google.android.gm")
+            containsAny(target, "camera", "कैमरा") ->
+                VoiceActionParseResult.OpenCamera
+            target in listOf("game", "games", "khel", "गेम", "गेम्स", "खेल") ->
+                VoiceActionParseResult.OpenGames
+            else -> {
+                val installed = getInstalledLaunchableApps()
+                val matched = installed.firstOrNull { app ->
+                    val labelLower = app.label.lowercase()
+                    val labelCompact = labelLower.replace(" ", "")
+                    labelLower == target ||
+                        labelCompact == compact ||
+                        target in labelLower ||
+                        compact in labelCompact ||
+                        (labelLower.length >= 3 && labelLower in target)
+                }
+                if (matched != null) {
+                    VoiceActionParseResult.OpenApp(matched.label, matched.packageName)
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    private fun extractCallTarget(text: String): String? {
+        Regex("^(?:call|dial|phone karo|call karo)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { return it.groupValues[1].trim() }
+        Regex("^(.+?)\\s+(?:ko|pe|par|को|पर)\\s+(?:call|phone|dial|कॉल|फ़ोन|फोन)\\s*(?:karo|lagao|kar do|करो|लगाओ|कर दो)?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { return it.groupValues[1].trim() }
+        return null
+    }
+
+    private fun containsAny(text: String, vararg tokens: String): Boolean {
+        return tokens.any { it in text }
     }
 
     private fun launchAppOrWeb(packageName: String, fallbackUrl: String): Boolean {

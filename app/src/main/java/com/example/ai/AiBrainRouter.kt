@@ -9,7 +9,9 @@ import com.example.domain.ChatMessage
 import com.example.domain.ChatRole
 import com.example.domain.LanguageMode
 import com.example.domain.SmartMemory
+import com.example.domain.WebSource
 import com.example.network.WebSearchResponse
+import com.example.network.WebSearchService
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -60,12 +62,17 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 
 sealed interface AiStreamEvent {
     data class Chunk(val fullTextSoFar: String) : AiStreamEvent
-    data class Completed(val finalText: String, val providerLabel: String) : AiStreamEvent
+    data class Completed(
+        val finalText: String,
+        val providerLabel: String,
+        val sources: List<WebSource> = emptyList()
+    ) : AiStreamEvent
     data class Failed(val errorMessage: String) : AiStreamEvent
 }
 
 class AiBrainRouter(
     private val networkMonitor: NetworkMonitor,
+    private val webSearchService: WebSearchService? = null,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -111,8 +118,18 @@ class AiBrainRouter(
         webSearch: WebSearchResponse?,
         codingMode: Boolean
     ): Flow<AiStreamEvent> = flow {
+        // 1. Offline-capable deterministic device helpers (Math & Live Time/Date)
+        tryAnswerLocalUtility(userPrompt, settings.languageMode)?.let { localReply ->
+            emit(AiStreamEvent.Completed(localReply, "Nova Local Utility"))
+            return@flow
+        }
+
         if (!networkMonitor.checkCurrentConnectivity()) {
-            emit(AiStreamEvent.Failed("No internet connection. Please check Wi-Fi or mobile data and try again."))
+            emit(
+                AiStreamEvent.Failed(
+                    "Internet disconnected. Offline mode supports opening apps, phone settings, dial/SMS prep, math, and local history/memory."
+                )
+            )
             return@flow
         }
 
@@ -141,13 +158,25 @@ class AiBrainRouter(
                         preferredModel = settings.geminiModel,
                         systemInstructionText = systemInstructionText,
                         attachedBitmap = attachedBitmap,
+                        preFetchedWebSearch = webSearch,
+                        searchApiKey = settings.searchApiKey,
                         emitEvent = { emit(it) }
                     )
                 }
             }
             AiProvider.OPENAI -> {
                 if (settings.openAiApiKey.isBlank()) {
-                    emit(AiStreamEvent.Failed("OpenAI API key is not configured. Open Settings -> AI Brain & API Keys to add your OpenAI key, or switch to Gemini (no key needed)."))
+                    // Automatically use keyless Gemini / Live Web Search when OpenAI key is not set
+                    streamWithGeminiFirebaseAi(
+                        userPrompt = userPrompt,
+                        history = history,
+                        preferredModel = settings.geminiModel,
+                        systemInstructionText = systemInstructionText,
+                        attachedBitmap = attachedBitmap,
+                        preFetchedWebSearch = webSearch,
+                        searchApiKey = settings.searchApiKey,
+                        emitEvent = { emit(it) }
+                    )
                     return@flow
                 }
                 streamOpenAi(
@@ -161,7 +190,16 @@ class AiBrainRouter(
             }
             AiProvider.CLAUDE -> {
                 if (settings.claudeApiKey.isBlank()) {
-                    emit(AiStreamEvent.Failed("Claude API key is not configured. Open Settings -> AI Brain & API Keys to add your Anthropic key, or switch to Gemini (no key needed)."))
+                    streamWithGeminiFirebaseAi(
+                        userPrompt = userPrompt,
+                        history = history,
+                        preferredModel = settings.geminiModel,
+                        systemInstructionText = systemInstructionText,
+                        attachedBitmap = attachedBitmap,
+                        preFetchedWebSearch = webSearch,
+                        searchApiKey = settings.searchApiKey,
+                        emitEvent = { emit(it) }
+                    )
                     return@flow
                 }
                 callClaudeMessages(
@@ -175,7 +213,16 @@ class AiBrainRouter(
             }
             AiProvider.PROXY -> {
                 if (settings.proxyBaseUrl.isBlank()) {
-                    emit(AiStreamEvent.Failed("Backend Proxy URL is empty. Configure your secure proxy endpoint in Settings -> AI Brain & API Keys."))
+                    streamWithGeminiFirebaseAi(
+                        userPrompt = userPrompt,
+                        history = history,
+                        preferredModel = settings.geminiModel,
+                        systemInstructionText = systemInstructionText,
+                        attachedBitmap = attachedBitmap,
+                        preFetchedWebSearch = webSearch,
+                        searchApiKey = settings.searchApiKey,
+                        emitEvent = { emit(it) }
+                    )
                     return@flow
                 }
                 callBackendProxy(
@@ -225,6 +272,8 @@ class AiBrainRouter(
         preferredModel: String,
         systemInstructionText: String,
         attachedBitmap: Bitmap?,
+        preFetchedWebSearch: WebSearchResponse?,
+        searchApiKey: String,
         emitEvent: suspend (AiStreamEvent) -> Unit
     ) {
         val primaryName = when (preferredModel) {
@@ -299,25 +348,174 @@ class AiBrainRouter(
             }
 
             if (finalText.isBlank()) {
-                emitEvent(AiStreamEvent.Failed("Model returned an empty response. Please try rephrasing."))
+                if (!tryKeylessWebSearchFallback(userPrompt, preFetchedWebSearch, searchApiKey, null, emitEvent)) {
+                    emitEvent(AiStreamEvent.Failed("Model returned an empty response. Please try rephrasing."))
+                }
             } else {
                 emitEvent(AiStreamEvent.Completed(finalText, usedLabel))
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini streaming timed out after fallback", e)
-            emitEvent(AiStreamEvent.Failed("Response timed out. Check your internet speed and try again."))
+            if (!tryKeylessWebSearchFallback(userPrompt, preFetchedWebSearch, searchApiKey, null, emitEvent)) {
+                emitEvent(AiStreamEvent.Failed("Response timed out. Check your internet speed and try again."))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Gemini Firebase AI generation failed", e)
+            if (attachedBitmap == null &&
+                tryKeylessWebSearchFallback(userPrompt, preFetchedWebSearch, searchApiKey, e.localizedMessage, emitEvent)
+            ) {
+                return
+            }
             val msg = e.localizedMessage.orEmpty()
             val friendly = if (e is IllegalStateException && ("FirebaseApp" in msg || "not initialized" in msg)) {
-                "Built-in Firebase Gemini is unavailable in this build (missing google-services.json). Please enter a Gemini, OpenAI, or Claude API key in Settings -> AI Brain & API Keys."
+                "Built-in Firebase Gemini is unavailable in this build. Please enter a Gemini, OpenAI, or Claude API key in Settings -> AI Brain & API Keys."
             } else {
                 msg.ifBlank { "Gemini AI request failed." }
             }
             emitEvent(AiStreamEvent.Failed(friendly))
         }
+    }
+
+    private suspend fun tryKeylessWebSearchFallback(
+        userPrompt: String,
+        preFetchedWebSearch: WebSearchResponse?,
+        searchApiKey: String,
+        aiFailureReason: String?,
+        emitEvent: suspend (AiStreamEvent) -> Unit
+    ): Boolean {
+        val searchSvc = webSearchService ?: return false
+        val result = if (preFetchedWebSearch != null && preFetchedWebSearch.sources.isNotEmpty()) {
+            preFetchedWebSearch
+        } else {
+            searchSvc.search(userPrompt, searchApiKey)
+        }
+        if (result.sources.isEmpty() || result.summary.isBlank()) {
+            return false
+        }
+        val reply = buildString {
+            appendLine("### Live Web Answer (No API Key Needed)")
+            appendLine()
+            appendLine(result.summary)
+            if (!aiFailureReason.isNullOrBlank()) {
+                appendLine()
+                appendLine("_Note: Cloud LLM fallback (${aiFailureReason.take(90)}) — answered using live DuckDuckGo & Wikipedia sources._")
+            }
+        }.trim()
+        emitEvent(AiStreamEvent.Completed(reply, "Web Search (Keyless)", result.sources))
+        return true
+    }
+
+    private fun tryAnswerLocalUtility(rawPrompt: String, languageMode: LanguageMode): String? {
+        val lower = rawPrompt.trim().lowercase()
+        val isHindi = languageMode == LanguageMode.HINDI || Regex("[\\u0900-\\u097F]").containsMatchIn(rawPrompt)
+
+        // Live time/date queries (offline capable)
+        if (lower in listOf(
+                "what time is it", "current time", "time", "time kya hua hai", "kitne baje hain",
+                "समय क्या हुआ है", "अभी कितने बजे हैं"
+            )
+        ) {
+            val now = java.text.SimpleDateFormat("hh:mm a, EEEE, dd MMM yyyy", java.util.Locale.getDefault())
+                .format(java.util.Date())
+            return if (isHindi) "अभी का समय और तारीख: **$now**" else "Current time & date: **$now**"
+        }
+        if (lower in listOf("today date", "what is the date", "aaj ki date", "aaj ki tarikh", "आज की तारीख")) {
+            val today = java.text.SimpleDateFormat("EEEE, dd MMMM yyyy", java.util.Locale.getDefault())
+                .format(java.util.Date())
+            return if (isHindi) "आज की तारीख: **$today**" else "Today's date: **$today**"
+        }
+
+        // Pure arithmetic expression (e.g. "25 * 48", "calculate 1200 + 350", "15% of 800")
+        val percentMatch = Regex("^(?:calculate\\s+|what is\\s+)?(\\d+(?:\\.\\d+)?)\\s*%\\s*of\\s*(\\d+(?:\\.\\d+)?)$", RegexOption.IGNORE_CASE)
+            .find(lower)
+        if (percentMatch != null) {
+            val pct = percentMatch.groupValues[1].toDoubleOrNull()
+            val total = percentMatch.groupValues[2].toDoubleOrNull()
+            if (pct != null && total != null) {
+                val res = (pct / 100.0) * total
+                val formatted = if (res % 1.0 == 0.0) res.toLong().toString() else String.format(java.util.Locale.US, "%.4f", res).trimEnd('0').trimEnd('.')
+                return "**$pct% of $total = $formatted**"
+            }
+        }
+
+        val cleanedMath = lower
+            .removePrefix("calculate ")
+            .removePrefix("solve ")
+            .removePrefix("what is ")
+            .trim()
+        if (Regex("^[0-9.+\\-*/()\\s]+$").matches(cleanedMath) &&
+            Regex("[+\\-*/]").containsMatchIn(cleanedMath)
+        ) {
+            val value = evaluateSimpleExpression(cleanedMath)
+            if (value != null && value.isFinite()) {
+                val formatted = if (value % 1.0 == 0.0) {
+                    value.toLong().toString()
+                } else {
+                    String.format(java.util.Locale.US, "%.6f", value).trimEnd('0').trimEnd('.')
+                }
+                return "**$cleanedMath = $formatted**"
+            }
+        }
+        return null
+    }
+
+    private fun evaluateSimpleExpression(expr: String): Double? {
+        return runCatching {
+            object {
+                var pos = -1
+                var ch = 0
+                fun nextChar() { ch = if (++pos < expr.length) expr[pos].code else -1 }
+                fun eat(charToEat: Int): Boolean {
+                    while (ch == ' '.code) nextChar()
+                    if (ch == charToEat) { nextChar(); return true }
+                    return false
+                }
+                fun parse(): Double {
+                    nextChar()
+                    val x = parseExpression()
+                    if (pos < expr.length) throw IllegalArgumentException("Unexpected char")
+                    return x
+                }
+                fun parseExpression(): Double {
+                    var x = parseTerm()
+                    while (true) {
+                        when {
+                            eat('+'.code) -> x += parseTerm()
+                            eat('-'.code) -> x -= parseTerm()
+                            else -> return x
+                        }
+                    }
+                }
+                fun parseTerm(): Double {
+                    var x = parseFactor()
+                    while (true) {
+                        when {
+                            eat('*'.code) -> x *= parseFactor()
+                            eat('/'.code) -> x /= parseFactor()
+                            else -> return x
+                        }
+                    }
+                }
+                fun parseFactor(): Double {
+                    if (eat('+'.code)) return parseFactor()
+                    if (eat('-'.code)) return -parseFactor()
+                    val startPos = pos
+                    val x: Double
+                    if (eat('('.code)) {
+                        x = parseExpression()
+                        if (!eat(')'.code)) throw IllegalArgumentException("Missing )")
+                    } else if ((ch in '0'.code..'9'.code) || ch == '.'.code) {
+                        while ((ch in '0'.code..'9'.code) || ch == '.'.code) nextChar()
+                        x = expr.substring(startPos, pos).toDouble()
+                    } else {
+                        throw IllegalArgumentException("Unexpected")
+                    }
+                    return x
+                }
+            }.parse()
+        }.getOrNull()
     }
 
     private suspend fun streamOpenAi(
