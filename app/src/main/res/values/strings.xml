@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Nova Flow AI</string>
+    <string name="tab_chat">Chat</string>
+    <string name="tab_history">History</string>
+    <string name="tab_memory">Memory</string>
+    <string name="tab_tools">Control</string>
+    <string name="tab_settings">Settings</string>
+    <string name="new_chat">New Chat</string>
+    <string name="type_message_hint">Ask Nova Flow AI in Hindi or English…</string>
+    <string name="orb_notification_channel_name">Nova Flow Assistant</string>
+    <string name="orb_notification_channel_desc">Controls for the optional floating 3D AI orb and quick launcher</string>
+    <string name="orb_notification_title">Nova Flow AI Active</string>
+    <string name="orb_notification_text">Tap to open assistant or manage floating 3D orb</string>
+</resources>

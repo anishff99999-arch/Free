@@ -1,0 +1,6 @@
+{
+  "name": "Nova Flow AI",
+  "description": "Android AI assistant with Hindi and English voice, normal chat mode, modular AI providers, phone control, smart memory, and optional 3D glowing orb.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences and cloud sync metadata for Nova Flow AI.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name (1..100 chars)." },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["auto", "en", "hi"],
+          "description": "Preferred conversation language."
+        },
+        "aiProvider": {
+          "type": "string",
+          "enum": ["gemini", "openai", "claude", "proxy"],
+          "description": "Active AI provider selection."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "aiProvider", "createdAt", "updatedAt"]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "A synchronized conversation session belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Conversation title (1..120 chars)." },
+        "provider": { "type": "string", "description": "AI provider used for this session." },
+        "lastMessagePreview": { "type": "string", "description": "Short preview of the latest message." },
+        "messageCount": { "type": "integer", "description": "Total messages in session." },
+        "pinned": { "type": "boolean", "description": "Whether the conversation is pinned." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "title", "provider", "lastMessagePreview", "messageCount", "pinned", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An individual message inside a synchronized conversation session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "sessionId": { "type": "string", "description": "Parent chat session document ID." },
+        "role": { "type": "string", "enum": ["user", "assistant", "system"], "description": "Message author role." },
+        "content": { "type": "string", "description": "Markdown or plain text message content." },
+        "provider": { "type": "string", "description": "Provider/model label." },
+        "sources": { "type": "array", "description": "Optional list of up to 10 web source labels or URLs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["userId", "sessionId", "role", "content", "provider", "createdAt"]
+    },
+    "SmartMemory": {
+      "title": "SmartMemory",
+      "description": "User-approved persistent memory entry for context retention.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "category": {
+          "type": "string",
+          "enum": ["preference", "fact", "project", "instruction"],
+          "description": "Memory classification."
+        },
+        "content": { "type": "string", "description": "Concise memory statement (1..500 chars)." },
+        "approved": { "type": "boolean", "description": "Explicit user approval flag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "category", "content", "approved", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and synced preferences document."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "User-owned synchronized chat sessions."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a user-owned chat session."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/SmartMemory" },
+      "description": "User-approved Smart Memory entries."
+    }
+  }
+}
