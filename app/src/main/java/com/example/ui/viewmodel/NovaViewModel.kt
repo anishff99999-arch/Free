@@ -178,7 +178,7 @@ class NovaViewModel(private val container: AppContainer) : ViewModel() {
         detachCloudSync()
         val s = settings.value
         if (!s.cloudSyncEnabled) return
-        val user = Firebase.auth.currentUser ?: return
+        val user = com.example.auth.safeCurrentUser() ?: return
         if (user.uid != uid) return
 
         viewModelScope.launch {

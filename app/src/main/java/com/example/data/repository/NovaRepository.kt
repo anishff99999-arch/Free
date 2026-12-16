@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.auth.safeCurrentUser
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatSessionEntity
@@ -11,8 +12,6 @@ import com.example.domain.ChatSession
 import com.example.domain.MemoryCategory
 import com.example.domain.SmartMemory
 import com.example.domain.WebSource
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -101,7 +100,7 @@ class NovaRepository(
         )
         dao.upsertSession(updatedSession.toEntity())
 
-        if (syncToCloud && Firebase.auth.currentUser != null) {
+        if (syncToCloud && safeCurrentUser() != null) {
             cloudSync.syncSession(updatedSession)
             cloudSync.syncMessage(message)
         }
@@ -114,14 +113,14 @@ class NovaRepository(
     suspend fun togglePinSession(sessionId: String, pinned: Boolean, syncToCloud: Boolean) {
         val now = System.currentTimeMillis()
         dao.updateSessionPinned(sessionId, pinned, now)
-        if (syncToCloud && Firebase.auth.currentUser != null) {
+        if (syncToCloud && safeCurrentUser() != null) {
             dao.getSessionById(sessionId)?.toDomain()?.let { cloudSync.syncSession(it) }
         }
     }
 
     suspend fun deleteSession(sessionId: String, syncToCloud: Boolean) {
         dao.deleteSession(sessionId)
-        if (syncToCloud && Firebase.auth.currentUser != null) {
+        if (syncToCloud && safeCurrentUser() != null) {
             cloudSync.deleteSession(sessionId)
         }
     }
@@ -148,7 +147,7 @@ class NovaRepository(
             updatedAtMillis = now
         )
         dao.upsertMemory(memory.toEntity())
-        if (syncToCloud && Firebase.auth.currentUser != null) {
+        if (syncToCloud && safeCurrentUser() != null) {
             cloudSync.syncMemory(memory)
         }
         return memory
@@ -156,7 +155,7 @@ class NovaRepository(
 
     suspend fun deleteMemory(memoryId: String, syncToCloud: Boolean) {
         dao.deleteMemory(memoryId)
-        if (syncToCloud && Firebase.auth.currentUser != null) {
+        if (syncToCloud && safeCurrentUser() != null) {
             cloudSync.deleteMemory(memoryId)
         }
     }

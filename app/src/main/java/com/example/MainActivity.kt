@@ -62,7 +62,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.auth.authStateFlow
+import com.example.auth.safeAuthStateFlow
+import com.example.auth.safeCurrentUser
 import com.example.auth.signOutGoogle
 import com.example.core.AppContainer
 import com.example.core.configureAppCheck
@@ -75,8 +76,6 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.theme.NovaFlowTheme
 import com.example.ui.viewmodel.NovaViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 private enum class NovaRoute(
@@ -204,8 +203,8 @@ private fun NovaFlowApp(
     val pendingContactsAction by viewModel.pendingContactPermissionAction.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val currentUser by safeAuthStateFlow()
+        .collectAsStateWithLifecycle(initialValue = safeCurrentUser())
 
     // Gate Cloud Sync strictly behind authenticated Firebase User UID
     LaunchedEffect(currentUser?.uid, settings.cloudSyncEnabled) {

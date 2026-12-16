@@ -1,7 +1,6 @@
 package com.example.data.cloud
 
 import android.content.Context
-import com.example.R
 import com.example.domain.ChatMessage
 import com.example.domain.ChatRole
 import com.example.domain.ChatSession
@@ -9,6 +8,7 @@ import com.example.domain.MemoryCategory
 import com.example.domain.SmartMemory
 import com.example.domain.WebSource
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -25,17 +25,41 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class CloudSyncRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val dbProvider: () -> FirebaseFirestore?,
+    private val authProvider: () -> FirebaseAuth? = { runCatching { Firebase.auth }.getOrNull() }
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(
+        dbProvider = { db },
+        authProvider = { auth }
     )
 
+    constructor(context: Context) : this(
+        dbProvider = {
+            val appContext = context.applicationContext
+            runCatching {
+                if (FirebaseApp.getApps(appContext).isEmpty()) {
+                    null
+                } else {
+                    val resId = appContext.resources.getIdentifier(
+                        "firestore_database_id",
+                        "string",
+                        appContext.packageName
+                    )
+                    val dbId = if (resId != 0) appContext.getString(resId).trim() else ""
+                    if (dbId.isNotEmpty()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+                }
+            }.getOrNull()
+        },
+        authProvider = { runCatching { Firebase.auth }.getOrNull() }
+    )
+
+    private fun requireFirestore(): FirebaseFirestore {
+        return dbProvider()
+            ?: throw IllegalStateException("Firebase is not initialized in this build.")
+    }
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        return authProvider()?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("User must be signed in with Google before accessing cloud sync.")
     }
 
@@ -50,7 +74,7 @@ class CloudSyncRepository(
             val safeName = displayName.trim().ifBlank { "Nova User" }.take(100)
             val safeLang = if (preferredLanguage in listOf("auto", "en", "hi")) preferredLanguage else "auto"
             val safeProvider = if (aiProvider in listOf("gemini", "openai", "claude", "proxy")) aiProvider else "gemini"
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireFirestore().collection("users").document(uid)
             path = docRef.path
             val snapshot = docRef.get().await()
             if (snapshot.exists()) {
@@ -88,7 +112,7 @@ class CloudSyncRepository(
         check(uid == userId) { "Signed-in user mismatch" }
         val path = "users/$uid/sessions"
         emitAll(
-            db.collection("users").document(uid).collection("sessions")
+            requireFirestore().collection("users").document(uid).collection("sessions")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -113,7 +137,7 @@ class CloudSyncRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && authProvider()?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -126,7 +150,7 @@ class CloudSyncRepository(
         check(uid == userId) { "Signed-in user mismatch" }
         val path = "users/$uid/memories"
         emitAll(
-            db.collection("users").document(uid).collection("memories")
+            requireFirestore().collection("users").document(uid).collection("memories")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -149,7 +173,7 @@ class CloudSyncRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && authProvider()?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -162,7 +186,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId()
             val safeId = session.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val docRef = db.collection("users").document(uid).collection("sessions").document(safeId)
+            val docRef = requireFirestore().collection("users").document(uid).collection("sessions").document(safeId)
             path = docRef.path
             val exists = docRef.get().await().exists()
             val safeTitle = session.title.trim().ifBlank { "New Chat" }.take(120)
@@ -210,7 +234,7 @@ class CloudSyncRepository(
             val uid = requireUserId()
             val safeSessionId = message.sessionId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
             val safeMessageId = message.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireFirestore().collection("users").document(uid)
                 .collection("sessions").document(safeSessionId)
                 .collection("messages").document(safeMessageId)
             path = docRef.path
@@ -252,7 +276,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId()
             val safeSessionId = sessionId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val colRef = db.collection("users").document(uid)
+            val colRef = requireFirestore().collection("users").document(uid)
                 .collection("sessions").document(safeSessionId)
                 .collection("messages")
             path = colRef.path
@@ -285,7 +309,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId()
             val safeId = sessionId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val docRef = db.collection("users").document(uid).collection("sessions").document(safeId)
+            val docRef = requireFirestore().collection("users").document(uid).collection("sessions").document(safeId)
             path = docRef.path
             docRef.delete().await()
             Result.success(Unit)
@@ -302,7 +326,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId()
             val safeId = memory.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val docRef = db.collection("users").document(uid).collection("memories").document(safeId)
+            val docRef = requireFirestore().collection("users").document(uid).collection("memories").document(safeId)
             path = docRef.path
             val exists = docRef.get().await().exists()
             val safeContent = memory.content.trim().ifBlank { "Memory" }.take(500)
@@ -341,7 +365,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId()
             val safeId = memoryId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val docRef = db.collection("users").document(uid).collection("memories").document(safeId)
+            val docRef = requireFirestore().collection("users").document(uid).collection("memories").document(safeId)
             path = docRef.path
             docRef.delete().await()
             Result.success(Unit)

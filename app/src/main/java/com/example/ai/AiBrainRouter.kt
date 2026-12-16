@@ -310,7 +310,13 @@ class AiBrainRouter(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Gemini Firebase AI generation failed", e)
-            emitEvent(AiStreamEvent.Failed(e.localizedMessage ?: "Gemini AI request failed."))
+            val msg = e.localizedMessage.orEmpty()
+            val friendly = if (e is IllegalStateException && ("FirebaseApp" in msg || "not initialized" in msg)) {
+                "Built-in Firebase Gemini is unavailable in this build (missing google-services.json). Please enter a Gemini, OpenAI, or Claude API key in Settings -> AI Brain & API Keys."
+            } else {
+                msg.ifBlank { "Gemini AI request failed." }
+            }
+            emitEvent(AiStreamEvent.Failed(friendly))
         }
     }
 
